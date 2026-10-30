@@ -27,15 +27,18 @@ DATABASE = os.getenv("OPENFOLIO_DATABASE", os.path.join(BASE_DIR, "openfolio.db"
 MAX_RESPONSE_BYTES = 2_000_000
 RATE_LIMIT_SALT = os.getenv("OPENFOLIO_RATE_LIMIT_SALT") or secrets.token_hex(32)
 
+allowed_origins = [
+    origin.strip()
+    for origin in os.getenv("ALLOWED_ORIGINS", "").split(",")
+    if origin.strip()
+]
+
 app.add_middleware(
     CORSMiddleware,
     allow_origins=[
         "http://localhost:5173",
         "http://127.0.0.1:5173",
-        "http://localhost:5174",
-        "http://127.0.0.1:5174",
-        "http://localhost:4173",
-        "http://127.0.0.1:4173",
+        *allowed_origins,
     ],
     allow_methods=["GET", "POST", "OPTIONS"],
     allow_headers=["Content-Type"],
