@@ -2,7 +2,7 @@
 
 Article/feed parsing and article extraction are deliberately performed in the browser.
 """
-
+from urllib.parse import urljoin
 import asyncio
 import hashlib
 import hmac
@@ -92,7 +92,13 @@ def enforce_rate_limit(request: Request, action: str) -> None:
                 _rate_buckets.pop(old_key, None)
 
 
-def normalize_public_url(url: str, *, resolve_dns: bool = True) -> str:
+def normalize_public_url(
+    url: str,
+    *,
+    resolve_dns: bool = True,
+    preserve_trailing_slash: bool = False,
+) -> str:
+    
     """Validate and canonicalize an HTTP(S) URL; reject local/private destinations."""
     if not isinstance(url, str) or not url or len(url) > 2048:
         raise HTTPException(400, "Enter a valid URL (maximum 2048 characters).")
@@ -156,7 +162,7 @@ def normalize_public_url(url: str, *, resolve_dns: bool = True) -> str:
     # Canonicalize common equivalent URLs: remove fragments/tracking parameters,
     # sort remaining query parameters, and trim non-root trailing slashes.
     path = parsed.path or "/"
-    if path != "/":
+    if path != "/" and not preserve_trailing_slash:
         path = path.rstrip("/") or "/"
     tracking_keys = {"fbclid", "gclid", "mc_cid", "mc_eid", "ref", "source"}
     query_pairs = []
@@ -334,18 +340,25 @@ class RecommendationQueryInput(BaseModel):
         extra = "forbid"
 
 
+
 async def download_page(url: str):
-    # Check URL syntax and literal IPs here. DNS is validated asynchronously
-    # by PublicOnlyResolver at connection time, which also pins the socket IP.
-    normalized = normalize_public_url(url, resolve_dns=False)
-    timeout = aiohttp.ClientTimeout(total=12, connect=4, sock_read=8)
+    # Validate the original URL. DNS is checked by PublicOnlyResolver.
+    current_url = normalize_public_url(url, resolve_dns=False)
+
+    timeout = aiohttp.ClientTimeout(
+        total=12, connect=4, sock_read=8
+    )
+
     connector = aiohttp.TCPConnector(
         resolver=PublicOnlyResolver(),
         use_dns_cache=False,
         limit=10,
         ssl=True,
     )
+
     headers = {"User-Agent": "OpenfolioReader/1.0 (+RSS reader)"}
+    redirect_statuses = {301, 302, 303, 307, 308}
+    visited = set()
 
     try:
         async with aiohttp.ClientSession(
@@ -355,73 +368,128 @@ async def download_page(url: str):
             headers=headers,
             auto_decompress=True,
         ) as session:
-            async with session.get(
-                normalized,
-                allow_redirects=False,
-                max_line_size=8190,
-                max_field_size=8190,
-            ) as response:
-                if 300 <= response.status < 400:
-                    raise HTTPException(
-                        502,
-                        "This website redirected the request. Try its final URL.",
-                    )
-                if response.status >= 400:
-                    raise HTTPException(
-                        502, f"Website returned HTTP {response.status}."
+
+            # Allow at most 5 redirects.
+            for redirect_count in range(6):
+                print("Redirect check:", current_url)
+                if current_url in visited:
+                    raise HTTPException(502, "Redirect loop detected.")
+
+                visited.add(current_url)
+
+                async with session.get(
+                    current_url,
+                    allow_redirects=False,
+                    max_line_size=8190,
+                    max_field_size=8190,
+                ) as response:
+
+                    # Follow redirects manually and validate every destination.
+                    if response.status in redirect_statuses:
+                        location = response.headers.get("Location")
+                        print("Redirect status:", response.status, "Location:", location)
+
+                        if not location:
+                            raise HTTPException(
+                                502, "Website returned a redirect without a destination."
+                            )
+
+                        if redirect_count == 5:
+                            raise HTTPException(
+                                502, "Website redirected too many times."
+                            )
+
+                        next_url = urljoin(current_url, location)
+                        current_url = normalize_public_url(
+                            next_url,
+                            resolve_dns=False,
+                            preserve_trailing_slash=True,
+                        )
+                        continue
+
+                    if 300 <= response.status < 400:
+                        raise HTTPException(
+                            502, "Website returned an unsupported redirect."
+                        )
+
+                    if response.status >= 400:
+                        raise HTTPException(
+                            502, f"Website returned HTTP {response.status}."
+                        )
+
+                    content_type = response.headers.get(
+                        "Content-Type", ""
+                    ).lower()
+
+                    supported = (
+                        "html" in content_type
+                        or "xml" in content_type
+                        or "rss" in content_type
+                        or "atom" in content_type
+                        or "text/plain" in content_type
                     )
 
-                content_type = response.headers.get("Content-Type", "").lower()
-                supported = (
-                    "html" in content_type
-                    or "xml" in content_type
-                    or "rss" in content_type
-                    or "atom" in content_type
-                    or "text/plain" in content_type
-                )
-                if content_type and not supported:
-                    raise HTTPException(
-                        415,
-                        "Unsupported content type. Use a webpage or RSS/Atom feed.",
-                    )
+                    if content_type and not supported:
+                        raise HTTPException(
+                            415,
+                            "Unsupported content type. Use a webpage or RSS/Atom feed."
+                        )
 
-                declared_length = response.headers.get("Content-Length")
-                if declared_length:
+                    declared_length = response.headers.get("Content-Length")
+
+                    if declared_length:
+                        try:
+                            if int(declared_length) > MAX_RESPONSE_BYTES:
+                                raise HTTPException(
+                                    413, "Response exceeds the 2 MB limit."
+                                )
+                        except ValueError:
+                            pass
+
+                    chunks = []
+                    total = 0
+
+                    async for chunk in response.content.iter_chunked(64 * 1024):
+                        total += len(chunk)
+
+                        if total > MAX_RESPONSE_BYTES:
+                            raise HTTPException(
+                                413, "Response exceeds the 2 MB limit."
+                            )
+
+                        chunks.append(chunk)
+
+                    charset = response.charset or "utf-8"
+                    body_bytes = b"".join(chunks)
+
                     try:
-                        if int(declared_length) > MAX_RESPONSE_BYTES:
-                            raise HTTPException(413, "Response exceeds the 2 MB limit.")
-                    except ValueError:
-                        pass
+                        body = body_bytes.decode(charset, errors="replace")
+                    except LookupError:
+                        body = body_bytes.decode("utf-8", errors="replace")
 
-                chunks = []
-                total = 0
-                async for chunk in response.content.iter_chunked(64 * 1024):
-                    total += len(chunk)
-                    if total > MAX_RESPONSE_BYTES:
-                        raise HTTPException(413, "Response exceeds the 2 MB limit.")
-                    chunks.append(chunk)
+                    return {
+                        "url": current_url,
+                        "status_code": response.status,
+                        "content_type": content_type,
+                        "body": body,
+                    }
 
-                charset = response.charset or "utf-8"
-                body_bytes = b"".join(chunks)
-                try:
-                    body = body_bytes.decode(charset, errors="replace")
-                except LookupError:
-                    body = body_bytes.decode("utf-8", errors="replace")
+            raise HTTPException(502, "Website redirected too many times.")
 
-                return {
-                    "url": normalized,
-                    "status_code": response.status,
-                    "content_type": content_type,
-                    "body": body,
-                }
     except HTTPException:
         raise
+
     except (aiohttp.ServerTimeoutError, TimeoutError):
         raise HTTPException(504, "Website request timed out.")
+
     except (aiohttp.ClientError, OSError, ValueError) as exc:
         message = str(exc).lower()
+
         if "private" in message or "non-public" in message:
-            raise HTTPException(400, "Host resolves to a private or non-public address.")
+            raise HTTPException(
+                400, "Host resolves to a private or non-public address."
+            )
+
         raise HTTPException(502, "Could not safely fetch this website.")
 
 
