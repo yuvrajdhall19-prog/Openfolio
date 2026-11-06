@@ -1,6 +1,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { XMLParser } from "fast-xml-parser";
+import { Readability } from "@mozilla/readability";
 import "./App.css";
 
 const API = "http://127.0.0.1:8000";
@@ -437,38 +438,37 @@ function App() {
       setArticleBusy(true);
 
       try {
-        const response = await fetch(
-          `${API}/api/article?url=${encodeURIComponent(selected.url)}`
+        // The backend intentionally serves raw HTML at /api/fetch.
+        // Article extraction is performed locally in the browser with Readability.
+        const result = await fetchFeedDocument(selected.url);
+        const parsedDocument = new DOMParser().parseFromString(
+          result.body,
+          "text/html"
         );
+        const parsedArticle = new Readability(parsedDocument).parse();
+        const extractedText = parsedArticle?.textContent
+          ?.replace(/\\s+/g, " ")
+          .trim();
 
-        let result;
-
-        try {
-          result = await response.json();
-        } catch {
-          throw new Error("The server returned an invalid response.");
-        }
-
-        if (!response.ok) {
-          throw new Error(result.detail || "Could not load this article.");
-        }
-
-        if (!result.text) {
-          throw new Error("No readable article text was found.");
+        if (!extractedText) {
+          throw new Error(
+            "This website did not provide readable article text. You can still open the original article."
+          );
         }
 
         if (cancelled) return;
 
-        setArticleText(result.text);
-        setArticleTitle(result.title || selected.title);
+        const extractedTitle = parsedArticle.title || selected.title;
+        setArticleText(extractedText);
+        setArticleTitle(extractedTitle);
 
         setItems((current) =>
           current.map((item) =>
             item.id === selected.id
               ? {
                   ...item,
-                  fullText: result.text,
-                  fullTitle: result.title || selected.title,
+                  fullText: extractedText,
+                  fullTitle: extractedTitle,
                 }
               : item
           )
