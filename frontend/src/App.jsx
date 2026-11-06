@@ -1,11 +1,9 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { XMLParser } from "fast-xml-parser";
-import { Readability } from "@mozilla/readability";
-import DOMPurify from "dompurify";
 import "./App.css";
 
-const API = import.meta.env.VITE_API_BASE_URL || "http://127.0.0.1:8000";
+const API = "http://127.0.0.1:8000";
 const FEEDS_KEY = "openfolio-feeds";
 const ARTICLES_KEY = "openfolio-articles";
 
@@ -62,38 +60,10 @@ function cleanExcerpt(value) {
     .trim();
 }
 
-function normalizeCommunityUrl(value) {
-  try {
-    const url = new URL(value);
-    if (!["http:", "https:"].includes(url.protocol) || url.username || url.password) {
-      return String(value || "").trim();
-    }
-    url.protocol = url.protocol.toLowerCase();
-    url.hostname = url.hostname.toLowerCase();
-    url.hash = "";
-    const trackingKeys = new Set(["fbclid", "gclid", "mc_cid", "mc_eid", "ref", "source"]);
-    const query = [...url.searchParams.entries()]
-      .filter(([key]) => !key.toLowerCase().startsWith("utm_") && !trackingKeys.has(key.toLowerCase()))
-      .sort(([keyA, valueA], [keyB, valueB]) => keyA.toLowerCase().localeCompare(keyB.toLowerCase()) || valueA.localeCompare(valueB));
-    url.search = "";
-    for (const [key, value] of query) url.searchParams.append(key, value);
-    if (url.pathname !== "/") url.pathname = url.pathname.replace(/\/+$/, "") || "/";
-    if ((url.protocol === "https:" && url.port === "443") || (url.protocol === "http:" && url.port === "80")) url.port = "";
-    return url.href;
-  } catch {
-    return String(value || "").trim();
-  }
-}
-
 function normalizeArticleUrl(value, feedUrl) {
   try {
     const url = new URL(value, feedUrl);
-    if (
-      !["http:", "https:"].includes(url.protocol) ||
-      url.username ||
-      url.password
-    ) return feedUrl;
-    url.hash = "";
+    if (!["http:", "https:"].includes(url.protocol)) return feedUrl;
     return url.href;
   } catch {
     return feedUrl;
@@ -324,6 +294,22 @@ const DISCOVER_CATEGORIES = [
 ];
 
 function App() {
+  const [theme, setTheme] = useState(() => {
+    try {
+      return localStorage.getItem("openfolio-theme") || "light";
+    } catch {
+      return "light";
+    }
+  });
+
+  useEffect(() => {
+    try {
+      localStorage.setItem("openfolio-theme", theme);
+    } catch {
+      // Theme still works for this session if storage is unavailable.
+    }
+  }, [theme]);
+
   const [page, setPage] = useState("All articles");
 
   const [feedList, setFeedList] = useState(() =>
@@ -351,18 +337,6 @@ function App() {
   const [communityError, setCommunityError] = useState("");
   const [submittingUrl, setSubmittingUrl] = useState("");
 
-  // Priority 2: anonymous batch submission state
-const [batchSubmitting, setBatchSubmitting] = useState(false);
-
-// Priority 2: personalized recommendation loading state
-const [personalizedLoading, setPersonalizedLoading] = useState(false);
-
-// Priority 2: personalized recommendation results
-const [
-  personalizedRecommendations,
-  setPersonalizedRecommendations,
-] = useState([]);
-
   // State for choosing a category before recommending a subscription.
   const [recommendCategoryForUrl, setRecommendCategoryForUrl] =
     useState("");
@@ -370,7 +344,6 @@ const [
     useState("Personal Blogs");
 
   const [articleText, setArticleText] = useState("");
-  const [articleHtml, setArticleHtml] = useState("");
   const [articleTitle, setArticleTitle] = useState("");
   const [articleBusy, setArticleBusy] = useState(false);
   const [articleError, setArticleError] = useState("");
@@ -439,79 +412,63 @@ const [
     };
   }, [page]);
 
-  // Extract full article content in the browser. The API only returns raw HTML.
+  // Fetch and cache the full text of the selected article.
   useEffect(() => {
     if (!selected) {
       setArticleText("");
-      setArticleHtml("");
       setArticleTitle("");
       setArticleError("");
-      setArticleBusy(false);
       return;
     }
 
     let cancelled = false;
-    const sanitizeOptions = {
-      USE_PROFILES: { html: true },
-      FORBID_TAGS: ["script", "style", "iframe", "object", "embed", "form", "input", "button"],
-      FORBID_ATTR: ["style", "srcdoc"],
-    };
-    const cachedHtml = selected.fullHtml
-      ? DOMPurify.sanitize(selected.fullHtml, sanitizeOptions)
-      : "";
     const cachedText = selected.fullText || "";
 
-    setArticleHtml(cachedHtml);
     setArticleText(cachedText);
     setArticleTitle(selected.fullTitle || selected.title);
     setArticleError("");
 
-    if (cachedHtml || cachedText) {
+    if (cachedText) {
       setArticleBusy(false);
-      return () => {
-        cancelled = true;
-      };
+      return;
     }
 
     async function loadArticle() {
       setArticleBusy(true);
+
       try {
-        const result = await fetchFeedDocument(selected.url);
-        if (!result.content_type.toLowerCase().includes("html")) {
-          throw new Error("This link did not return an HTML article.");
-        }
-
-        const parsedDocument = new DOMParser().parseFromString(
-          result.body,
-          "text/html"
+        const response = await fetch(
+          `${API}/api/article?url=${encodeURIComponent(selected.url)}`
         );
-        const readable = new Readability(parsedDocument.cloneNode(true)).parse();
-        if (!readable || !readable.content) {
-          throw new Error("Could not extract readable article content.");
+
+        let result;
+
+        try {
+          result = await response.json();
+        } catch {
+          throw new Error("The server returned an invalid response.");
         }
 
-        // Sanitize before rendering and before saving to local browser storage.
-        const safeHtml = DOMPurify.sanitize(readable.content, sanitizeOptions);
-        const textDocument = new DOMParser().parseFromString(safeHtml, "text/html");
-        const safeText = (textDocument.body.textContent || "")
-          .replace(/\s+/g, " ")
-          .trim();
-        if (!safeText) {
-          throw new Error("The article did not contain readable text.");
+        if (!response.ok) {
+          throw new Error(result.detail || "Could not load this article.");
         }
+
+        if (!result.text) {
+          throw new Error("No readable article text was found.");
+        }
+
         if (cancelled) return;
 
-        setArticleHtml(safeHtml);
-        setArticleText(safeText);
-        setArticleTitle(readable.title || selected.title);
+        setArticleText(result.text);
+        setArticleTitle(result.title || selected.title);
+
         setItems((current) =>
           current.map((item) =>
             item.id === selected.id
               ? {
                   ...item,
-                  fullHtml: safeHtml,
-                  fullText: safeText,
-                  fullTitle: readable.title || selected.title,
+                  fullText: result.text,
+                  fullTitle: result.title || selected.title,
                 }
               : item
           )
@@ -519,9 +476,8 @@ const [
       } catch (error) {
         if (!cancelled) {
           setArticleError(
-            error.message || "Could not load this article. Showing the feed summary instead."
+            error.message || "Could not load this article."
           );
-          // Keep articleText empty so the feed excerpt is shown as a fallback.
         }
       } finally {
         if (!cancelled) setArticleBusy(false);
@@ -529,6 +485,7 @@ const [
     }
 
     loadArticle();
+
     return () => {
       cancelled = true;
     };
@@ -564,7 +521,7 @@ const [
     event.preventDefault();
     if (busy) return;
 
-    let url = feedUrl.trim();
+    const url = feedUrl.trim();
     let parsedUrl;
 
     try {
@@ -730,94 +687,6 @@ const [
     }
   }
 
-  // Explicitly submit the whole subscription list as one anonymous batch.
-  // The backend stores aggregate feed/pair counts, not this submitted list.
-  async function shareSubscriptionsBatch() {
-    if (!sharing) {
-      setMessage("Turn on anonymous sharing first, then choose Share subscriptions.");
-      return;
-    }
-    if (!feedList.length) {
-      setMessage("Add at least one subscription before sharing.");
-      return;
-    }
-    if (feedList.length > 50) {
-      setMessage("Anonymous batches are limited to 50 subscriptions. Remove some feeds and try again.");
-      return;
-    }
-    if (batchSubmitting) return;
-
-    const confirmed = window.confirm(
-      `Submit ${feedList.length} subscription${feedList.length === 1 ? "" : "s"} as one anonymous batch? Openfolio will keep aggregate popularity and co-subscription counts, not your submitted list.`
-    );
-    if (!confirmed) return;
-
-    setBatchSubmitting(true);
-    setCommunityError("");
-    try {
-      const response = await fetch(`${API}/api/discover/batch`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          feeds: feedList.map((feed) => ({
-            name: feed.name,
-            url: feed.url,
-            category: feed.category || "Personal Blogs",
-            description: feed.description || `A feed shared by an Openfolio reader: ${feed.name}.`,
-          })),
-        }),
-      });
-      const result = await response.json().catch(() => ({}));
-      if (!response.ok) {
-        throw new Error(result.detail || "Could not submit the anonymous batch.");
-      }
-
-      const refresh = await fetch(`${API}/api/discover/popular`);
-      if (refresh.ok) {
-        const directory = await refresh.json();
-        setCommunityRecommendations(
-          Array.isArray(directory.recommendations) ? directory.recommendations : []
-        );
-      }
-      setMessage(
-        `Shared ${result.accepted_feeds} unique feeds. ${result.deduplicated_feeds} duplicate URL${result.deduplicated_feeds === 1 ? " was" : "s were"} removed. Only aggregate counts were saved.`
-      );
-    } catch (error) {
-      setCommunityError(error.message || "Could not submit the anonymous batch.");
-    } finally {
-      setBatchSubmitting(false);
-    }
-  }
-
-  // The list is sent only after the reader presses this button. The API uses
-  // it for this response and does not persist the supplied subscription list.
-  async function loadPersonalizedRecommendations() {
-    if (personalizedLoading) return;
-    setPersonalizedLoading(true);
-    setCommunityError("");
-    try {
-      const response = await fetch(`${API}/api/discover/recommendations`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ subscriptions: feedList.map((feed) => feed.url) }),
-      });
-      const result = await response.json().catch(() => ({}));
-      if (!response.ok) {
-        throw new Error(result.detail || "Could not generate recommendations.");
-      }
-      setPersonalizedRecommendations(
-        Array.isArray(result.recommendations) ? result.recommendations : []
-      );
-      setMessage(
-        `Found ${result.recommendations?.length || 0} recommendations, excluding feeds you already follow.`
-      );
-    } catch (error) {
-      setCommunityError(error.message || "Could not generate recommendations.");
-    } finally {
-      setPersonalizedLoading(false);
-    }
-  }
-
   function markRead(article) {
     const updated = { ...article, read: true };
 
@@ -853,18 +722,13 @@ const [
     ...communityRecommendations.map((feed) => ({
       ...feed,
       tags: [feed.category || "Writing"],
-      source: feed.is_seed ? "starter" : "community",
-    })),
-    ...personalizedRecommendations.map((feed) => ({
-      ...feed,
-      tags: [feed.category || "Writing"],
-      source: "personalized",
+      source: "community",
     })),
   ];
 
   // Show only one entry for each URL.
   const uniqueRecommendations = Array.from(
-    new Map(allRecommendations.map((feed) => [normalizeCommunityUrl(feed.url), feed])).values()
+    new Map(allRecommendations.map((feed) => [feed.url, feed])).values()
   );
 
   const filteredRecommendations = uniqueRecommendations.filter((feed) => {
@@ -878,15 +742,12 @@ const [
     const matchesCategory =
       discoverCategory === "All" ||
       (feed.tags || []).includes(discoverCategory);
-    const matchesNotFollowed = !feedList.some(
-      (savedFeed) => normalizeCommunityUrl(savedFeed.url) === normalizeCommunityUrl(feed.url)
-    );
 
-    return matchesSearch && matchesCategory && matchesNotFollowed;
+    return matchesSearch && matchesCategory;
   });
 
   return (
-    <div className="app">
+    <div className="app" data-theme={theme}>
       <aside className="sidebar">
         <button
           className="brand"
@@ -944,7 +805,7 @@ const [
 
         {feedList.map((feed) => {
           const alreadyRecommended = communityRecommendations.some(
-            (savedFeed) => normalizeCommunityUrl(savedFeed.url) === normalizeCommunityUrl(feed.url) && !savedFeed.is_seed
+            (savedFeed) => savedFeed.url === feed.url
           );
 
           const categoryFormOpen = recommendCategoryForUrl === feed.url;
@@ -1056,6 +917,16 @@ const [
           </div>
 
           <div className="top-actions">
+            <button
+              type="button"
+              className="theme-toggle"
+              onClick={() => setTheme((current) => current === "light" ? "dark" : "light")}
+              aria-label={`Switch to ${theme === "light" ? "dark" : "light"} mode`}
+              title={`Switch to ${theme === "light" ? "dark" : "light"} mode`}
+            >
+              <span aria-hidden="true">{theme === "light" ? "☾" : "☀"}</span>
+              <span>{theme === "light" ? "Dark" : "Light"} mode</span>
+            </button>
             <label className="search-box">
               <span>⌕</span>
               <input
@@ -1108,30 +979,24 @@ const [
             <div className="article-body">
               {articleBusy ? (
                 <p>Fetching the full article…</p>
-              ) : (
+              ) : articleError && !articleText ? (
                 <>
-                  {articleError && (
-                    <p className="reader-fallback-note" role="status">
-                      Full text unavailable: {articleError} Showing the feed summary if no cached article is available.
-                    </p>
-                  )}
-                  {articleHtml ? (
-                    <div
-                      className="full-article-content"
-                      dangerouslySetInnerHTML={{
-                        __html: DOMPurify.sanitize(articleHtml, {
-                          USE_PROFILES: { html: true },
-                          FORBID_TAGS: ["script", "style", "iframe", "object", "embed", "form", "input", "button"],
-                          FORBID_ATTR: ["style", "srcdoc"],
-                        }),
-                      }}
-                    />
-                  ) : (
-                    <p className="full-article-text">
-                      {articleText || selected.excerpt}
-                    </p>
-                  )}
+                  <p>{articleError}</p>
+                  <button
+                    className="primary-button"
+                    onClick={() => {
+                      const article = selected;
+                      setSelected(null);
+                      setTimeout(() => setSelected(article), 0);
+                    }}
+                  >
+                    Try again
+                  </button>
                 </>
+              ) : (
+                <p className="full-article-text">
+                  {articleText || selected.excerpt}
+                </p>
               )}
             </div>
 
@@ -1220,20 +1085,9 @@ const [
 
                 <small>
                   {sharing
-                    ? "Sharing is enabled, but nothing is sent until you press the button and confirm."
-                    : "Sharing is off. Your subscriptions are not submitted."}
+                    ? "This toggle is a local demo setting. It does not automatically submit anything."
+                    : "Sharing is off. No recommendation is submitted automatically."}
                 </small>
-                <p className="privacy-detail">
-                  A batch request includes your feed URLs temporarily so the server can count popularity and co-subscriptions. It does not save the submitted list, a batch ID, an account ID, or a raw IP address. Recommendation requests also send feed URLs only when you ask for them.
-                </p>
-                <button
-                  type="button"
-                  className="primary-button"
-                  disabled={!sharing || !feedList.length || batchSubmitting}
-                  onClick={shareSubscriptionsBatch}
-                >
-                  {batchSubmitting ? "Sharing batch…" : `Share ${feedList.length} subscriptions anonymously`}
-                </button>
               </div>
             </div>
 
@@ -1280,28 +1134,6 @@ const [
               ))}
             </div>
 
-            <div className="recommendation-controls">
-              <button
-                type="button"
-                className="primary-button"
-                disabled={personalizedLoading || !feedList.length}
-                onClick={loadPersonalizedRecommendations}
-              >
-                {personalizedLoading
-                  ? "Finding recommendations…"
-                  : "Recommend based on my subscriptions"}
-              </button>
-              {personalizedRecommendations.length > 0 && (
-                <button
-                  type="button"
-                  className="recommend-cancel-button"
-                  onClick={() => setPersonalizedRecommendations([])}
-                >
-                  Clear personalized results
-                </button>
-              )}
-            </div>
-
             <p className="discover-result-count">
               {filteredRecommendations.length}{" "}
               {filteredRecommendations.length === 1
@@ -1311,11 +1143,11 @@ const [
 
             {filteredRecommendations.map((feed, index) => {
               const alreadyAdded = feedList.some(
-                (savedFeed) => normalizeCommunityUrl(savedFeed.url) === normalizeCommunityUrl(feed.url)
+                (savedFeed) => savedFeed.url === feed.url
               );
 
               const alreadyRecommended = communityRecommendations.some(
-                (savedFeed) => normalizeCommunityUrl(savedFeed.url) === normalizeCommunityUrl(feed.url) && !savedFeed.is_seed
+                (savedFeed) => savedFeed.url === feed.url
               );
 
               return (
@@ -1328,16 +1160,9 @@ const [
                     <strong>{feed.name}</strong>
                     <p>{(feed.tags || []).join(" · ")}</p>
                     <p>{feed.description}</p>
-                    {feed.reason && <small className="recommendation-reason">Why this is suggested: {feed.reason}</small>}
-                    {feed.popularity_count >= 3 && (
-                      <small>{feed.popularity_count} anonymous batch contributions</small>
-                    )}
 
                     {feed.source === "community" && (
                       <small>Community recommendation</small>
-                    )}
-                    {feed.source === "personalized" && (
-                      <small>Personalized · based on aggregate co-subscription patterns</small>
                     )}
                   </div>
 

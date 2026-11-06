@@ -492,30 +492,116 @@ h1,h2,h3,p{margin-top:0}.welcome-row h1,.page-heading h1,.reader-view h1{font-fa
 }
 
 
-/* Priority 2: explicit anonymous batch sharing and recommendation explanations. */
-.privacy-detail {
-  margin: 10px 0 14px;
-  max-width: 70ch;
-  color: #66685f;
-  font-size: 12px;
-  line-height: 1.6;
+/* Light/dark theme switch */
+.app {
+  --theme-bg: #f8f7f3;
+  --theme-panel: #ffffff;
+  --theme-panel-soft: #f1f0eb;
+  --theme-text: #292823;
+  --theme-muted: #89877f;
+  --theme-border: #e8e6df;
+  --theme-input: #ffffff;
+  background: var(--theme-bg);
+  color: var(--theme-text);
+  transition: background-color .2s ease, color .2s ease;
 }
-.recommendation-controls {
-  display: flex;
+.app[data-theme="dark"] {
+  --theme-bg: #171a18;
+  --theme-panel: #222724;
+  --theme-panel-soft: #2b312d;
+  --theme-text: #edf0e9;
+  --theme-muted: #a6aea5;
+  --theme-border: #39423b;
+  --theme-input: #202622;
+}
+.app[data-theme="dark"] .sidebar,
+.app[data-theme="dark"] .main,
+.app[data-theme="dark"] .topbar {
+  background: var(--theme-bg);
+  color: var(--theme-text);
+}
+.app[data-theme="dark"] .sidebar { border-color: var(--theme-border); }
+.app[data-theme="dark"] .topbar,
+.app[data-theme="dark"] .sidebar-bottom,
+.app[data-theme="dark"] .discover-row,
+.app[data-theme="dark"] .article-meta,
+.app[data-theme="dark"] .footer { border-color: var(--theme-border); }
+.app[data-theme="dark"] .story-card,
+.app[data-theme="dark"] .stats-row,
+.app[data-theme="dark"] .add-feed-form,
+.app[data-theme="dark"] .empty-state,
+.app[data-theme="dark"] .search-box,
+.app[data-theme="dark"] .discover-row button {
+  background: var(--theme-panel);
+  border-color: var(--theme-border);
+  color: var(--theme-text);
+}
+.app[data-theme="dark"] .story-content,
+.app[data-theme="dark"] .search-box input,
+.app[data-theme="dark"] .article-body,
+.app[data-theme="dark"] .reader-view,
+.app[data-theme="dark"] .page-content,
+.app[data-theme="dark"] .breadcrumb {
+  color: var(--theme-text);
+}
+.app[data-theme="dark"] .story-content > p,
+.app[data-theme="dark"] .story-meta,
+.app[data-theme="dark"] .article-meta,
+.app[data-theme="dark"] .page-heading > p,
+.app[data-theme="dark"] .welcome-row > div > p,
+.app[data-theme="dark"] .stats-row small,
+.app[data-theme="dark"] .discover-row p,
+.app[data-theme="dark"] .footer,
+.app[data-theme="dark"] .sidebar-bottom p {
+  color: var(--theme-muted);
+}
+.app[data-theme="dark"] .stats-row > div { border-color: var(--theme-border); }
+.app[data-theme="dark"] .add-feed-form input,
+.app[data-theme="dark"] .recommend-category-form select,
+.app[data-theme="dark"] .search-box input {
+  background: var(--theme-input);
+  color: var(--theme-text);
+  border-color: var(--theme-border);
+}
+.app[data-theme="dark"] .note-card,
+.app[data-theme="dark"] .privacy-card,
+.app[data-theme="dark"] .message-bar {
+  background: #29342b;
+  border-color: #405343;
+  color: #dce9d9;
+}
+.app[data-theme="dark"] .nav-link { color: var(--theme-muted); }
+.app[data-theme="dark"] .nav-link.active {
+  background: #303c31;
+  color: #d9e8d5;
+}
+.app[data-theme="dark"] .read-tag { background: #343b35; color: #c1c9bd; }
+.app[data-theme="dark"] .theme-toggle {
+  background: #303832;
+  border-color: #4a554c;
+  color: #f1f2e9;
+}
+.theme-toggle {
+  display: inline-flex;
   align-items: center;
-  flex-wrap: wrap;
-  gap: 10px;
-  margin: 14px 0;
+  justify-content: center;
+  gap: 7px;
+  padding: 8px 11px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  background: #fff;
+  color: #3f493d;
+  font-size: 10px;
+  font-weight: 600;
+  white-space: nowrap;
 }
-.recommendation-reason {
-  display: block;
-  margin-top: 6px;
-  color: #536b49;
-  font-size: 12px;
-  line-height: 1.5;
+.theme-toggle span:first-child { font-size: 15px; line-height: 1; }
+.theme-toggle:focus-visible {
+  outline: 2px solid #71866a;
+  outline-offset: 3px;
 }
-.privacy-card .primary-button:disabled,
-.recommendation-controls .primary-button:disabled {
-  opacity: 0.55;
-  cursor: not-allowed;
+@media (max-width: 700px) {
+  .top-actions { gap: 8px; }
+  .theme-toggle { padding: 8px; }
+  .theme-toggle span:last-child { display: none; }
 }
