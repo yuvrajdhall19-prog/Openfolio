@@ -71,6 +71,52 @@ function normalizeArticleUrl(value, feedUrl) {
   }
 }
 
+function normalizeImageUrl(value, baseUrl) {
+  const candidate = textValue(value).trim();
+  if (!candidate) return "";
+  try {
+    const url = new URL(candidate, baseUrl);
+    return ["http:", "https:"].includes(url.protocol) ? url.href : "";
+  } catch {
+    return "";
+  }
+}
+
+function imageFromHtml(html, baseUrl) {
+  const source = textValue(html);
+  if (!source) return "";
+  try {
+    const doc = new DOMParser().parseFromString(source, "text/html");
+    const image = doc.querySelector("img[src], img[data-src], img[data-original]");
+    return normalizeImageUrl(
+      image?.getAttribute("src") || image?.getAttribute("data-src") || image?.getAttribute("data-original"),
+      baseUrl
+    );
+  } catch {
+    return "";
+  }
+}
+
+function feedEntryImage(entry, rawDescription, articleUrl) {
+  const media = entry["media:thumbnail"] || entry["media:content"];
+  const mediaItems = Array.isArray(media) ? media : media ? [media] : [];
+  for (const item of mediaItems) {
+    const imageUrl = normalizeImageUrl(item?.["@_url"] || item?.url, articleUrl);
+    if (imageUrl) return imageUrl;
+  }
+
+  const enclosures = Array.isArray(entry.enclosure)
+    ? entry.enclosure
+    : entry.enclosure ? [entry.enclosure] : [];
+  for (const enclosure of enclosures) {
+    const type = textValue(enclosure?.["@_type"] || enclosure?.type).toLowerCase();
+    const imageUrl = normalizeImageUrl(enclosure?.["@_url"] || enclosure?.url, articleUrl);
+    if (imageUrl && (!type || type.startsWith("image/"))) return imageUrl;
+  }
+
+  return imageFromHtml(rawDescription, articleUrl);
+}
+
 function parseFeed(xml, feedName, feedUrl) {
   const parsed = xmlParser.parse(xml);
   const root = parsed.rss?.channel || parsed.feed || parsed.RDF;
@@ -140,6 +186,7 @@ function parseFeed(xml, feedName, feedUrl) {
     const excerpt =
       cleanExcerpt(rawDescription).slice(0, 350) ||
       "Open the article to read more.";
+    const imageUrl = feedEntryImage(entry, rawDescription, articleUrl);
 
     return {
       id: `${feedUrl}|${articleUrl}`,
@@ -153,6 +200,7 @@ function parseFeed(xml, feedName, feedUrl) {
       read: false,
       color: ["peach", "blue", "green", "lavender"][index % 4],
       excerpt,
+      imageUrl,
       url: articleUrl,
       feedUrl,
     };
@@ -346,6 +394,7 @@ function App() {
 
   const [articleText, setArticleText] = useState("");
   const [articleTitle, setArticleTitle] = useState("");
+  const [articleImage, setArticleImage] = useState("");
   const [articleBusy, setArticleBusy] = useState(false);
   const [articleError, setArticleError] = useState("");
 
@@ -418,6 +467,7 @@ function App() {
     if (!selected) {
       setArticleText("");
       setArticleTitle("");
+      setArticleImage("");
       setArticleError("");
       return;
     }
@@ -427,15 +477,11 @@ function App() {
 
     setArticleText(cachedText);
     setArticleTitle(selected.fullTitle || selected.title);
+    setArticleImage(selected.imageUrl || "");
     setArticleError("");
 
-    if (cachedText) {
-      setArticleBusy(false);
-      return;
-    }
-
     async function loadArticle() {
-      setArticleBusy(true);
+      if (!cachedText) setArticleBusy(true);
 
       try {
         // The backend intentionally serves raw HTML at /api/fetch.
@@ -445,12 +491,20 @@ function App() {
           result.body,
           "text/html"
         );
+        const metadataImage =
+          parsedDocument.querySelector('meta[property="og:image"]')?.content ||
+          parsedDocument.querySelector('meta[name="twitter:image"]')?.content ||
+          parsedDocument.querySelector('meta[property="twitter:image"]')?.content ||
+          parsedDocument.querySelector("article img[src], main img[src], img[src]")?.getAttribute("src") ||
+          "";
+        const extractedImage = normalizeImageUrl(metadataImage, result.url || selected.url);
         const parsedArticle = new Readability(parsedDocument).parse();
+        const readerImage = extractedImage || imageFromHtml(parsedArticle?.content || "", result.url || selected.url);
         const extractedText = parsedArticle?.textContent
           ?.replace(/\\s+/g, " ")
           .trim();
 
-        if (!extractedText) {
+        if (!extractedText && !cachedText) {
           throw new Error(
             "This website did not provide readable article text. You can still open the original article."
           );
@@ -458,17 +512,20 @@ function App() {
 
         if (cancelled) return;
 
-        const extractedTitle = parsedArticle.title || selected.title;
-        setArticleText(extractedText);
+        const finalText = extractedText || cachedText;
+        const extractedTitle = parsedArticle?.title || selected.fullTitle || selected.title;
+        setArticleText(finalText);
         setArticleTitle(extractedTitle);
+        if (readerImage) setArticleImage(readerImage);
 
         setItems((current) =>
           current.map((item) =>
             item.id === selected.id
               ? {
                   ...item,
-                  fullText: extractedText,
+                  fullText: finalText,
                   fullTitle: extractedTitle,
+                  imageUrl: item.imageUrl || readerImage || "",
                 }
               : item
           )
@@ -495,10 +552,20 @@ function App() {
   const visibleItems = useMemo(() => {
     return items
       .filter((article) => {
+        const searchText = search.trim().toLocaleLowerCase();
+        const searchableContent = [
+          article.title,
+          article.fullTitle,
+          article.blog,
+          article.category,
+          article.excerpt,
+          article.fullText,
+        ]
+          .filter(Boolean)
+          .join(" ")
+          .toLocaleLowerCase();
         const matchesSearch =
-          `${article.title} ${article.blog} ${article.category}`
-            .toLowerCase()
-            .includes(search.toLowerCase());
+          !searchText || searchableContent.includes(searchText);
 
         const matchesUnread = !unreadOnly || !article.read;
         const matchesPage = page !== "Unread" || !article.read;
@@ -928,12 +995,25 @@ function App() {
               <span>{theme === "light" ? "Dark" : "Light"} mode</span>
             </button>
             <label className="search-box">
-              <span>⌕</span>
+              <span aria-hidden="true">⌕</span>
               <input
+                type="search"
                 value={search}
                 onChange={(event) => setSearch(event.target.value)}
                 placeholder="Search your library..."
+                aria-label="Search articles by title, publisher, or content"
               />
+              {search && (
+                <button
+                  type="button"
+                  className="clear-search"
+                  onClick={() => setSearch("")}
+                  aria-label="Clear library search"
+                  title="Clear search"
+                >
+                  ×
+                </button>
+              )}
             </label>
             <div className="avatar">O</div>
           </div>
@@ -964,10 +1044,21 @@ function App() {
               ← Back to library
             </button>
 
-            <div className={`article-art art-${selected.color || "peach"}`}>
-              <span>{selected.category}</span>
-              <div className="art-shape">✳</div>
-            </div>
+            {articleImage ? (
+              <img
+                className="reader-hero-image"
+                src={articleImage}
+                alt={selected.title ? `Image for ${selected.title}` : "Article illustration"}
+                loading="eager"
+                referrerPolicy="no-referrer"
+                onError={() => setArticleImage("")}
+              />
+            ) : (
+              <div className={`article-art art-${selected.color || "peach"}`}>
+                <span>{selected.category}</span>
+                <div className="art-shape">✳</div>
+              </div>
+            )}
 
             <span className="category">{selected.category}</span>
             <h1>{articleTitle || selected.title}</h1>
@@ -1264,7 +1355,11 @@ function App() {
                       ? "Latest stories"
                       : page}
                 </h2>
-                <p>Independent voices, in chronological order.</p>
+                <p>
+                  {search.trim()
+                    ? `${visibleItems.length} of ${items.length} articles match your search.`
+                    : "Independent voices, in chronological order."}
+                </p>
               </div>
 
               <label className="unread-toggle">
@@ -1319,20 +1414,30 @@ function App() {
               {!visibleItems.length && (
                 <div className="empty-state">
                   <span>◇</span>
-                  <h3>Nothing here just yet.</h3>
+                  <h3>{search.trim() ? "No matching articles." : "Nothing here just yet."}</h3>
                   <p>
-                    Add an RSS or Atom feed to fill your library with
-                    articles.
+                    {search.trim()
+                      ? "Try a different title, publisher, keyword, or clear your search."
+                      : "Add an RSS or Atom feed to fill your library with articles."}
                   </p>
-                  <button
-                    className="primary-button"
-                    onClick={() => {
-                      setPage("Add a feed");
-                      setSelected(null);
-                    }}
-                  >
-                    Add a feed
-                  </button>
+                  {search.trim() ? (
+                    <button
+                      className="primary-button"
+                      onClick={() => setSearch("")}
+                    >
+                      Clear search
+                    </button>
+                  ) : (
+                    <button
+                      className="primary-button"
+                      onClick={() => {
+                        setPage("Add a feed");
+                        setSelected(null);
+                      }}
+                    >
+                      Add a feed
+                    </button>
+                  )}
                 </div>
               )}
             </div>
