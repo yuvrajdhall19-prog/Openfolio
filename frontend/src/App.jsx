@@ -4,7 +4,7 @@ import { XMLParser } from "fast-xml-parser";
 import { Readability } from "@mozilla/readability";
 import "./App.css";
 
-const API = (import.meta.env.VITE_API_BASE_URL || "http://127.0.0.1:8000").replace(/\/+$/, "");
+const API = (import.meta.env.VITE_API_BASE_URL || "https://openfolio-api.vercel.app").replace(/\/+$/, "");
 const FEEDS_KEY = "openfolio-feeds";
 const ARTICLES_KEY = "openfolio-articles";
 
