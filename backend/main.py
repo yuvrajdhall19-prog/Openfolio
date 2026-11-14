@@ -23,7 +23,10 @@ from pydantic import BaseModel, Field
 
 app = FastAPI(title="Openfolio API")
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
-DATABASE = os.getenv("OPENFOLIO_DATABASE", os.path.join(BASE_DIR, "openfolio.db"))
+DATABASE = os.getenv(
+    "OPENFOLIO_DATABASE",
+    "/tmp/openfolio.db" if os.getenv("VERCEL") == "1" else os.path.join(BASE_DIR, "openfolio.db"),
+)
 MAX_RESPONSE_BYTES = 2_000_000
 RATE_LIMIT_SALT = os.getenv("OPENFOLIO_RATE_LIMIT_SALT") or secrets.token_hex(32)
 
