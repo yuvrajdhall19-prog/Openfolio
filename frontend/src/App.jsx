@@ -2,6 +2,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { XMLParser } from "fast-xml-parser";
 import { Readability } from "@mozilla/readability";
+import DOMPurify from "dompurify";
 import "./App.css";
 
 const API = (import.meta.env.VITE_API_BASE_URL || "https://openfolio-api.vercel.app").replace(/\/+$/, "");
@@ -94,6 +95,47 @@ function imageFromHtml(html, baseUrl) {
     );
   } catch {
     return "";
+  }
+}
+
+function sanitizeArticleHtml(html, baseUrl) {
+  if (!html) return "";
+
+  try {
+    const document = new DOMParser().parseFromString(html, "text/html");
+
+    for (const image of document.querySelectorAll("img")) {
+      const candidates = [
+        image.getAttribute("src"),
+        image.getAttribute("data-src"),
+        image.getAttribute("data-original"),
+        image.getAttribute("data-lazy-src"),
+      ];
+      const imageUrl = candidates
+        .map((candidate) => normalizeImageUrl(candidate, baseUrl))
+        .find(Boolean);
+
+      if (!imageUrl) {
+        image.remove();
+        continue;
+      }
+
+      image.setAttribute("src", imageUrl);
+      image.removeAttribute("srcset");
+      image.removeAttribute("data-src");
+      image.removeAttribute("data-original");
+      image.removeAttribute("data-lazy-src");
+      image.setAttribute("loading", "lazy");
+      image.setAttribute("decoding", "async");
+    }
+
+    for (const source of document.querySelectorAll("source[srcset]")) {
+      source.removeAttribute("srcset");
+    }
+
+    return DOMPurify.sanitize(document.body.innerHTML);
+  } catch {
+    return DOMPurify.sanitize(html);
   }
 }
 
@@ -393,6 +435,7 @@ function App() {
     useState("Personal Blogs");
 
   const [articleText, setArticleText] = useState("");
+  const [articleHtml, setArticleHtml] = useState("");
   const [articleTitle, setArticleTitle] = useState("");
   const [articleImage, setArticleImage] = useState("");
   const [articleBusy, setArticleBusy] = useState(false);
@@ -466,6 +509,7 @@ function App() {
   useEffect(() => {
     if (!selected) {
       setArticleText("");
+      setArticleHtml("");
       setArticleTitle("");
       setArticleImage("");
       setArticleError("");
@@ -474,14 +518,16 @@ function App() {
 
     let cancelled = false;
     const cachedText = selected.fullText || "";
+    const cachedHtml = sanitizeArticleHtml(selected.fullHtml || "", selected.url);
 
     setArticleText(cachedText);
+    setArticleHtml(cachedHtml);
     setArticleTitle(selected.fullTitle || selected.title);
     setArticleImage(selected.imageUrl || "");
     setArticleError("");
 
     async function loadArticle() {
-      if (!cachedText) setArticleBusy(true);
+      if (!cachedText && !cachedHtml) setArticleBusy(true);
 
       try {
         // The backend intentionally serves raw HTML at /api/fetch.
@@ -500,11 +546,12 @@ function App() {
         const extractedImage = normalizeImageUrl(metadataImage, result.url || selected.url);
         const parsedArticle = new Readability(parsedDocument).parse();
         const readerImage = extractedImage || imageFromHtml(parsedArticle?.content || "", result.url || selected.url);
+        const extractedHtml = sanitizeArticleHtml(parsedArticle?.content || "", result.url || selected.url);
         const extractedText = parsedArticle?.textContent
           ?.replace(/\\s+/g, " ")
           .trim();
 
-        if (!extractedText && !cachedText) {
+        if (!extractedText && !cachedText && !cachedHtml) {
           throw new Error(
             "This website did not provide readable article text. You can still open the original article."
           );
@@ -513,8 +560,10 @@ function App() {
         if (cancelled) return;
 
         const finalText = extractedText || cachedText;
+        const finalHtml = extractedHtml || cachedHtml;
         const extractedTitle = parsedArticle?.title || selected.fullTitle || selected.title;
         setArticleText(finalText);
+        setArticleHtml(finalHtml);
         setArticleTitle(extractedTitle);
         if (readerImage) setArticleImage(readerImage);
 
@@ -524,6 +573,7 @@ function App() {
               ? {
                   ...item,
                   fullText: finalText,
+                  fullHtml: finalHtml,
                   fullTitle: extractedTitle,
                   imageUrl: item.imageUrl || readerImage || "",
                 }
@@ -1070,7 +1120,7 @@ function App() {
             <div className="article-body">
               {articleBusy ? (
                 <p>Fetching the full article…</p>
-              ) : articleError && !articleText ? (
+              ) : articleError && !articleText && !articleHtml ? (
                 <>
                   <p>{articleError}</p>
                   <button
@@ -1085,9 +1135,18 @@ function App() {
                   </button>
                 </>
               ) : (
-                <p className="full-article-text">
-                  {articleText || selected.excerpt}
-                </p>
+                articleHtml ? (
+                  <div
+                    className="full-article-content"
+                    dangerouslySetInnerHTML={{
+                      __html: sanitizeArticleHtml(articleHtml, selected.url),
+                    }}
+                  />
+                ) : (
+                  <p className="full-article-text">
+                    {articleText || selected.excerpt}
+                  </p>
+                )
               )}
             </div>
 
