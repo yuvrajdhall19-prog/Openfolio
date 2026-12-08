@@ -865,6 +865,25 @@ function App() {
 
   return (
     <div className="app" data-theme={theme}>
+      <div className="petal-layer" aria-hidden="true">
+        {Array.from({ length: 12 }, (_, index) => (
+          <span
+            className={`falling-petal petal-${index % 5}`}
+            key={index}
+            style={{
+              "--petal-left": `${(index * 47 + 6) % 100}%`,
+              "--petal-delay": `${(index % 7) * -2.4}s`,
+              "--petal-duration": `${16 + (index % 6) * 2}s`,
+              "--petal-drift": `${((index % 5) - 2) * 18}px`,
+              "--petal-drift-back": `${(2 - (index % 5)) * 13}px`,
+              "--petal-size": `${13 + (index % 4) * 3}px`,
+              "--petal-spin": `${360 + (index % 4) * 90}deg`,
+            }}
+          >
+            {index % 3 === 0 ? "❀" : "✿"}
+          </span>
+        ))}
+      </div>
       <aside className="sidebar">
         <button
           className="brand"
@@ -1086,7 +1105,7 @@ function App() {
         )}
 
         {selected ? (
-          <section className="reader-view">
+          <section className="reader-view" key={`article-${selected.id}`}>
             <button
               className="back-link"
               onClick={() => setSelected(null)}
@@ -1169,7 +1188,7 @@ function App() {
             </div>
           </section>
         ) : page === "Add a feed" ? (
-          <section className="page-content">
+          <section className="page-content" key={page}>
             <div className="page-heading">
               <span className="eyebrow">GROW YOUR LIBRARY</span>
               <h1>Follow something good.</h1>
@@ -1203,7 +1222,7 @@ function App() {
             </div>
           </section>
         ) : page === "Discover" ? (
-          <section className="page-content">
+          <section className="page-content" key={page}>
             <div className="page-heading">
               <span className="eyebrow">THE WIDER WEB</span>
               <h1>Find your next favorite.</h1>
@@ -1375,7 +1394,7 @@ function App() {
             </p>
           </section>
         ) : (
-          <section className="page-content">
+          <section className="page-content" key={page}>
             <div className="welcome-row">
               <div>
                 <span className="eyebrow">A LITTLE SPACE TO THINK</span>
