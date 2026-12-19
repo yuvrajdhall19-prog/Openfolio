@@ -12,12 +12,17 @@ export default defineConfig({
         name: 'Openfolio',
         short_name: 'Openfolio',
         description: 'Discover and read independent blogs.',
-        theme_color: '#1c3027',
-        background_color: '#f4f4ed',
+        theme_color: '#103a2b',
+        background_color: '#f3ecdc',
         display: 'standalone',
         start_url: '/',
         scope: '/',
         icons: [
+          {
+            src: '/favicon.svg',
+            sizes: 'any',
+            type: 'image/svg+xml'
+          },
           {
             src: '/pwa-192x192.png',
             sizes: '192x192',
