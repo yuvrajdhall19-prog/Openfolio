@@ -866,17 +866,17 @@ function App() {
   return (
     <div className="app" data-theme={theme}>
       <div className="snowfall-layer" aria-hidden="true">
-        {Array.from({ length: 18 }, (_, index) => (
+        {Array.from({ length: 28 }, (_, index) => (
           <span
             className={`falling-snowflake snowflake-${index % 5}`}
             key={index}
             style={{
-              "--snowflake-left": `${(index * 47 + 6) % 100}%`,
-              "--snowflake-delay": `${(index % 7) * -2.4}s`,
-              "--snowflake-duration": `${16 + (index % 6) * 2}s`,
+              "--snowflake-left": `${(index * 37 + 6) % 100}%`,
+              "--snowflake-delay": `${(index % 9) * -2.1}s`,
+              "--snowflake-duration": `${14 + (index % 7) * 2}s`,
               "--snowflake-drift": `${((index % 5) - 2) * 18}px`,
               "--snowflake-drift-back": `${(2 - (index % 5)) * 13}px`,
-              "--snowflake-size": `${12 + (index % 4) * 3}px`,
+              "--snowflake-size": `${13 + (index % 6) * 3}px`,
               "--snowflake-spin": `${360 + (index % 4) * 90}deg`,
             }}
           >
@@ -1400,18 +1400,32 @@ function App() {
                 {Array.from({ length: 9 }, (_, index) => (
                   <span
                     key={index}
-                    style={{ "--light-delay": `${index * -0.32}s` }}
+                    style={{
+                      "--light-delay": `${index * -0.32}s`,
+                      "--light-speed": `${2.2 + (index % 4) * 0.4}s`,
+                    }}
                   />
                 ))}
               </div>
               <div>
-                <span className="eyebrow">A LITTLE SPACE TO THINK</span>
+                <span className="eyebrow">A LITTLE WINTER MAGIC</span>
                 <h1>Your corner of the internet.</h1>
                 <p>
                   A quieter way to keep up with the things you care about.
                 </p>
               </div>
-              <div className="welcome-symbol">✳</div>
+              <div className="welcome-symbol holiday-tree" aria-hidden="true">
+                <span className="tree-star">✦</span>
+                <span className="tree-tier tree-tier-top" />
+                <span className="tree-tier tree-tier-middle" />
+                <span className="tree-tier tree-tier-bottom" />
+                <span className="tree-trunk" />
+                <span className="tree-ornament ornament-one" />
+                <span className="tree-ornament ornament-two" />
+                <span className="tree-ornament ornament-three" />
+                <span className="tree-ornament ornament-four" />
+                <span className="tree-ornament ornament-five" />
+              </div>
             </div>
 
             <div className="stats-row">
