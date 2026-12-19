@@ -865,22 +865,22 @@ function App() {
 
   return (
     <div className="app" data-theme={theme}>
-      <div className="petal-layer" aria-hidden="true">
-        {Array.from({ length: 12 }, (_, index) => (
+      <div className="snowfall-layer" aria-hidden="true">
+        {Array.from({ length: 18 }, (_, index) => (
           <span
-            className={`falling-petal petal-${index % 5}`}
+            className={`falling-snowflake snowflake-${index % 5}`}
             key={index}
             style={{
-              "--petal-left": `${(index * 47 + 6) % 100}%`,
-              "--petal-delay": `${(index % 7) * -2.4}s`,
-              "--petal-duration": `${16 + (index % 6) * 2}s`,
-              "--petal-drift": `${((index % 5) - 2) * 18}px`,
-              "--petal-drift-back": `${(2 - (index % 5)) * 13}px`,
-              "--petal-size": `${13 + (index % 4) * 3}px`,
-              "--petal-spin": `${360 + (index % 4) * 90}deg`,
+              "--snowflake-left": `${(index * 47 + 6) % 100}%`,
+              "--snowflake-delay": `${(index % 7) * -2.4}s`,
+              "--snowflake-duration": `${16 + (index % 6) * 2}s`,
+              "--snowflake-drift": `${((index % 5) - 2) * 18}px`,
+              "--snowflake-drift-back": `${(2 - (index % 5)) * 13}px`,
+              "--snowflake-size": `${12 + (index % 4) * 3}px`,
+              "--snowflake-spin": `${360 + (index % 4) * 90}deg`,
             }}
           >
-            {index % 3 === 0 ? "❀" : "✿"}
+            {index % 3 === 0 ? "❄" : index % 2 ? "❅" : "❆"}
           </span>
         ))}
       </div>
@@ -1396,6 +1396,14 @@ function App() {
         ) : (
           <section className="page-content" key={page}>
             <div className="welcome-row">
+              <div className="holiday-garland" aria-hidden="true">
+                {Array.from({ length: 9 }, (_, index) => (
+                  <span
+                    key={index}
+                    style={{ "--light-delay": `${index * -0.32}s` }}
+                  />
+                ))}
+              </div>
               <div>
                 <span className="eyebrow">A LITTLE SPACE TO THINK</span>
                 <h1>Your corner of the internet.</h1>
